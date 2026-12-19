@@ -28,8 +28,8 @@ const PROMO_CODES = {
 
 const CANTEENS = [
   {
-    id: "annapoorna",
-    name: "Annapoorna Main Canteen",
+    id: "FM",
+    name: "FM Canteen",
     tagline: "Hot tiffin, variety rice & dum biryani",
     rating: 4.6,
     reviews: 842,
@@ -82,10 +82,10 @@ const CANTEENS = [
 ];
 
 const MENU_ITEMS = [
-  // Annapoorna Main Canteen
+  // FM  Canteen
   {
     id: "m1",
-    canteenId: "annapoorna",
+    canteenId: "FM",
     name: "Ghee Roast Masala Dosa",
     desc: "Crispy golden dosa with potato masala, sambar & 2 chutneys",
     category: "tiffin",
@@ -100,7 +100,7 @@ const MENU_ITEMS = [
   },
   {
     id: "m2",
-    canteenId: "annapoorna",
+    canteenId: "FM",
     name: "Idli Vada Combo (3+1)",
     desc: "Soft steamed idlis with crispy medu vada & hot sambar",
     category: "tiffin",
@@ -115,7 +115,7 @@ const MENU_ITEMS = [
   },
   {
     id: "m3",
-    canteenId: "annapoorna",
+    canteenId: "FM",
     name: "Hyderabadi Chicken Biryani",
     desc: "Aromatic basmati rice layered with spicy chicken, raita & salna",
     category: "meals",
@@ -130,7 +130,7 @@ const MENU_ITEMS = [
   },
   {
     id: "m4",
-    canteenId: "annapoorna",
+    canteenId: "FM",
     name: "Mini Veg Meals",
     desc: "Steamed rice, sambar, rasam, poriyal, curd & crispy appalam",
     category: "meals",
@@ -145,7 +145,7 @@ const MENU_ITEMS = [
   },
   {
     id: "m5",
-    canteenId: "annapoorna",
+    canteenId: "FM",
     name: "Curd Rice & Pickle Bowl",
     desc: "Tempered creamy curd rice with pomegranate & mango pickle",
     category: "meals",
@@ -393,8 +393,8 @@ const INITIAL_ORDERS = [
   },
   {
     id: "CB-1040",
-    canteenId: "annapoorna",
-    canteenName: "Annapoorna Main Canteen",
+    canteenId: "FM",
+    canteenName: "FM Canteen",
     studentName: "Priya M.",
     regNo: "22IT019",
     items: [

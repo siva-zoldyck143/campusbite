@@ -283,27 +283,204 @@
     renderStudentExplore(container);
   }
 
+  function getDishSearchScore(item, canteen, rawQuery) {
+    const tokens = rawQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (!tokens.length) return 1;
+
+    const name = item.name.toLowerCase();
+    const desc = item.desc.toLowerCase();
+    const cName = canteen.name.toLowerCase();
+
+    const categoryKeywords = {
+      tiffin: ["tiffin", "breakfast", "south indian"],
+      meals: ["meal", "meals", "lunch", "dinner", "rice"],
+      snacks: ["snack", "snacks", "chaat", "evening"],
+      drinks: ["drink", "drinks", "beverage", "beverages", "cool"],
+      desserts: ["dessert", "desserts", "sweet", "sweets", "bakery"],
+    };
+
+    const metaTokens = [...(categoryKeywords[item.category] || [])];
+    if (item.veg) metaTokens.push("veg", "vegetarian");
+    else metaTokens.push("nonveg", "non-veg");
+    if (item.bestseller) metaTokens.push("bestseller", "popular");
+
+    // Treat "non veg" as a dietary match even when typed with a space
+    const normalizedQuery = rawQuery.trim().toLowerCase();
+    const isNonVegPhrase = normalizedQuery.includes("non veg") || normalizedQuery.includes("non-veg");
+    if (isNonVegPhrase && item.veg) return 0;
+
+    let totalScore = 0;
+    for (const tok of tokens) {
+      if ((tok === "non" || tok === "veg") && isNonVegPhrase && !item.veg) {
+        totalScore += 30;
+        continue;
+      }
+
+      if (name.includes(tok)) {
+        totalScore += name.startsWith(tok) ? 140 : 100;
+      } else if (desc.includes(tok)) {
+        totalScore += 55;
+      } else if (metaTokens.some((k) => k === tok || (tok.length >= 4 && k.includes(tok)))) {
+        totalScore += 35;
+      } else if (cName.includes(tok) && !["chai", "juice", "coffee", "maggi", "tea"].includes(tok)) {
+        // Avoid dragging unrelated items from a canteen when searching generic food words
+        totalScore += 18;
+      } else {
+        return 0;
+      }
+    }
+
+    return totalScore;
+  }
+
+  function matchesQuery(haystack, rawQuery) {
+    const tokens = rawQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (!tokens.length) return true;
+    return tokens.every((tok) => haystack.includes(tok));
+  }
+
+  function highlightMatch(text, rawQuery) {
+    const safe = esc(text);
+    const tokens = rawQuery
+      .trim()
+      .split(/\s+/)
+      .filter((t) => t.length >= 2)
+      .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    if (!tokens.length) return safe;
+    const re = new RegExp(`(${tokens.join("|")})`, "gi");
+    return safe.replace(re, '<mark class="search-hl">$1</mark>');
+  }
+
+  function renderDishCardHtml(item, rawQuery = "") {
+    const qty = state.cart.items[item.id] || 0;
+    const canteen = getCanteen(item.canteenId);
+    return `
+      <article class="dish-card ${!item.inStock ? "sold-out" : ""}">
+        <div class="dish-top">
+          <div class="dish-art" style="background:${item.tint || "#F7F3EE"}">
+            <span>${item.emoji || "🍽️"}</span>
+          </div>
+          <div class="dish-info">
+            <div class="dish-flags">
+              <span class="veg-dot ${item.veg ? "" : "nonveg"}" title="${item.veg ? "Vegetarian" : "Non-Vegetarian"}"></span>
+              ${item.bestseller ? `<span class="tag tag-bestseller">Bestseller</span>` : ""}
+              ${!item.inStock ? `<span class="tag tag-soldout">Sold Out</span>` : ""}
+            </div>
+            <h3 class="dish-name">${highlightMatch(item.name, rawQuery)}</h3>
+            <div class="dish-canteen">${highlightMatch(canteen.name, rawQuery)}</div>
+            <p class="dish-desc">${highlightMatch(item.desc, rawQuery)}</p>
+          </div>
+        </div>
+        <div class="dish-bottom">
+          <div class="price-wrap">
+            <span class="dish-price">₹${item.price}</span>
+            <span class="dish-meta-mini">★ ${item.rating} • ${item.prepTime} min</span>
+          </div>
+          ${
+            !item.inStock
+              ? `<button class="btn-add" disabled type="button">SOLD OUT</button>`
+              : qty > 0
+              ? `
+                <div class="qty-stepper">
+                  <button type="button" data-dec="${esc(item.id)}" aria-label="Decrease quantity">−</button>
+                  <span>${qty}</span>
+                  <button type="button" data-inc="${esc(item.id)}" aria-label="Increase quantity">+</button>
+                </div>
+              `
+              : `<button class="btn-add" type="button" data-add="${esc(item.id)}">ADD +</button>`
+          }
+        </div>
+      </article>
+    `;
+  }
+
   function renderStudentExplore(container) {
     const spot = getSpot(state.student.selectedSpotId);
+
+    // Keep toolbar mounted so typing in #menuSearchInput never loses focus or IME state
+    let dynamicWrap = container.querySelector("#exploreDynamic");
+    if (!dynamicWrap || !container.querySelector("#menuSearchInput")) {
+      container.innerHTML = `
+        <div class="student-toolbar">
+          <button class="spot-pill" id="openSpotModalBtn" type="button">
+            <span class="spot-pin">📍</span>
+            <span class="spot-meta">
+              <span class="spot-label">Deliver to ▾</span>
+              <span class="spot-name" id="toolbarSpotName"></span>
+              <span class="spot-note" id="toolbarSpotNote"></span>
+            </span>
+          </button>
+
+          <div class="search-box">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="search" id="menuSearchInput" placeholder="Search dosa, maggi, biryani, chai, veg..." autocomplete="off" value="${esc(state.searchQuery)}" />
+            <button class="search-clear" id="clearSearchBtn" type="button" aria-label="Clear search" ${state.searchQuery ? "" : "hidden"}>✕</button>
+          </div>
+        </div>
+        <div id="exploreDynamic"></div>
+      `;
+
+      document.getElementById("openSpotModalBtn").addEventListener("click", openSpotModal);
+
+      const searchInput = document.getElementById("menuSearchInput");
+      const clearBtn = document.getElementById("clearSearchBtn");
+
+      searchInput.addEventListener("input", (e) => {
+        state.searchQuery = e.target.value;
+        clearBtn.hidden = !state.searchQuery;
+        saveState();
+        renderExploreResults(document.getElementById("exploreDynamic"));
+      });
+
+      searchInput.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && state.searchQuery) {
+          state.searchQuery = "";
+          searchInput.value = "";
+          clearBtn.hidden = true;
+          saveState();
+          renderExploreResults(document.getElementById("exploreDynamic"));
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          const target = document.getElementById("exploreDynamic");
+          if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      });
+
+      clearBtn.addEventListener("click", () => {
+        state.searchQuery = "";
+        searchInput.value = "";
+        clearBtn.hidden = true;
+        saveState();
+        renderExploreResults(document.getElementById("exploreDynamic"));
+        searchInput.focus();
+      });
+
+      dynamicWrap = container.querySelector("#exploreDynamic");
+    }
+
+    // Update toolbar spot & input sync without destroying input element
+    const spotNameEl = container.querySelector("#toolbarSpotName");
+    const spotNoteEl = container.querySelector("#toolbarSpotNote");
+    if (spotNameEl) spotNameEl.textContent = spot.name;
+    if (spotNoteEl) spotNoteEl.textContent = `${state.student.roomNote || spot.defaultNote} • ~${spot.walkTime}`;
+
+    const searchInputEl = container.querySelector("#menuSearchInput");
+    const clearBtnEl = container.querySelector("#clearSearchBtn");
+    if (searchInputEl && document.activeElement !== searchInputEl && searchInputEl.value !== state.searchQuery) {
+      searchInputEl.value = state.searchQuery;
+    }
+    if (clearBtnEl) clearBtnEl.hidden = !state.searchQuery;
+
+    renderExploreResults(dynamicWrap);
+  }
+
+  function renderExploreResults(target) {
+    if (!target) return;
+    const rawQuery = state.searchQuery.trim();
+    const isSearching = rawQuery.length > 0;
     const liveMine = state.orders.find(
       (o) => o.isMine && !["delivered", "rejected"].includes(o.status)
     );
-
-    const query = state.searchQuery.trim().toLowerCase();
-    const filteredMenu = state.menu.filter((item) => {
-      if (state.selectedCanteen !== "all" && item.canteenId !== state.selectedCanteen) return false;
-      if (state.selectedCategory !== "all" && item.category !== state.selectedCategory) return false;
-      if (state.vegOnly && !item.veg) return false;
-      if (query) {
-        const cName = getCanteen(item.canteenId).name.toLowerCase();
-        return (
-          item.name.toLowerCase().includes(query) ||
-          item.desc.toLowerCase().includes(query) ||
-          cName.includes(query)
-        );
-      }
-      return true;
-    });
 
     const activeOrderHtml = liveMine
       ? `
@@ -320,186 +497,178 @@
       `
       : "";
 
-    const canteensHtml = CANTEENS.map(
-      (c) => `
-        <button class="canteen-card ${state.selectedCanteen === c.id ? "active" : ""}" data-select-canteen="${esc(c.id)}" type="button">
-          <div class="canteen-top" style="background: ${c.accent}">
-            <span class="canteen-emoji">${c.icon}</span>
-            <span class="canteen-rating">★ ${c.rating}</span>
-          </div>
-          <div class="canteen-body">
-            <div class="canteen-name">${esc(c.name)}</div>
-            <div class="canteen-tagline">${esc(c.tagline)}</div>
-            <div class="canteen-meta">
-              <span>⏱ ${esc(c.prepRange)}</span>
-              <span class="muted">${esc(c.location)}</span>
+    // Filter dishes: while searching, rank across ALL canteens & categories so users don't hit hidden filter traps
+    let filteredMenu;
+    if (isSearching) {
+      filteredMenu = state.menu
+        .filter((item) => !state.vegOnly || item.veg)
+        .map((item) => ({ item, score: getDishSearchScore(item, getCanteen(item.canteenId), rawQuery) }))
+        .filter((entry) => entry.score > 0)
+        .sort((a, b) => b.score - a.score)
+        .map((entry) => entry.item);
+    } else {
+      filteredMenu = state.menu.filter((item) => {
+        if (state.vegOnly && !item.veg) return false;
+        if (state.selectedCanteen !== "all" && item.canteenId !== state.selectedCanteen) return false;
+        if (state.selectedCategory !== "all" && item.category !== state.selectedCategory) return false;
+        return true;
+      });
+    }
+
+    const matchingCanteens = isSearching
+      ? CANTEENS.filter((c) => {
+          const hay = `${c.name} ${c.tagline} ${c.location}`.toLowerCase();
+          return matchesQuery(hay, rawQuery);
+        })
+      : CANTEENS;
+
+    const canteensHtml = matchingCanteens
+      .map(
+        (c) => `
+          <button class="canteen-card ${state.selectedCanteen === c.id ? "active" : ""}" data-select-canteen="${esc(c.id)}" type="button">
+            <div class="canteen-top" style="background: ${c.accent}">
+              <span class="canteen-emoji">${c.icon}</span>
+              <span class="canteen-rating">★ ${c.rating}</span>
             </div>
-          </div>
-        </button>
-      `
-    ).join("");
+            <div class="canteen-body">
+              <div class="canteen-name">${isSearching ? highlightMatch(c.name, rawQuery) : esc(c.name)}</div>
+              <div class="canteen-tagline">${isSearching ? highlightMatch(c.tagline, rawQuery) : esc(c.tagline)}</div>
+              <div class="canteen-meta">
+                <span>⏱ ${esc(c.prepRange)}</span>
+                <span class="muted">${esc(c.location)}</span>
+              </div>
+            </div>
+          </button>
+        `
+      )
+      .join("");
 
     const categoriesHtml = CATEGORIES.map(
       (cat) => `
-        <button class="chip ${state.selectedCategory === cat.id ? "active" : ""}" data-cat="${esc(cat.id)}" type="button">
+        <button class="chip ${!isSearching && state.selectedCategory === cat.id ? "active" : ""}" data-cat="${esc(cat.id)}" type="button">
           <span>${cat.icon}</span>
           <span>${esc(cat.label)}</span>
         </button>
       `
     ).join("");
 
+    const quickTerms = ["Dosa", "Maggi", "Biryani", "Coffee", "Roll", "Juice", "Snacks"];
+
     const menuHtml = filteredMenu.length
-      ? filteredMenu
-          .map((item) => {
-            const qty = state.cart.items[item.id] || 0;
-            const canteen = getCanteen(item.canteenId);
-            return `
-              <article class="dish-card ${!item.inStock ? "sold-out" : ""}">
-                <div class="dish-top">
-                  <div class="dish-art" style="background:${item.tint || "#F7F3EE"}">
-                    <span>${item.emoji || "🍽️"}</span>
-                  </div>
-                  <div class="dish-info">
-                    <div class="dish-flags">
-                      <span class="veg-dot ${item.veg ? "" : "nonveg"}" title="${item.veg ? "Vegetarian" : "Non-Vegetarian"}"></span>
-                      ${item.bestseller ? `<span class="tag tag-bestseller">Bestseller</span>` : ""}
-                      ${!item.inStock ? `<span class="tag tag-soldout">Sold Out</span>` : ""}
-                    </div>
-                    <h3 class="dish-name">${esc(item.name)}</h3>
-                    <div class="dish-canteen">${esc(canteen.name)}</div>
-                    <p class="dish-desc">${esc(item.desc)}</p>
-                  </div>
-                </div>
-                <div class="dish-bottom">
-                  <div class="price-wrap">
-                    <span class="dish-price">₹${item.price}</span>
-                    <span class="dish-meta-mini">★ ${item.rating} • ${item.prepTime} min</span>
-                  </div>
-                  ${
-                    !item.inStock
-                      ? `<button class="btn-add" disabled type="button">SOLD OUT</button>`
-                      : qty > 0
-                      ? `
-                        <div class="qty-stepper">
-                          <button type="button" data-dec="${esc(item.id)}" aria-label="Decrease quantity">−</button>
-                          <span>${qty}</span>
-                          <button type="button" data-inc="${esc(item.id)}" aria-label="Increase quantity">+</button>
-                        </div>
-                      `
-                      : `<button class="btn-add" type="button" data-add="${esc(item.id)}">ADD +</button>`
-                  }
-                </div>
-              </article>
-            `;
-          })
-          .join("")
+      ? filteredMenu.map((item) => renderDishCardHtml(item, rawQuery)).join("")
       : `
         <div class="empty-state" style="grid-column: 1 / -1;">
           <span class="empty-emoji">🔍</span>
-          <h3>No dishes match your filters</h3>
-          <p>Try clearing search or switching back to all canteens.</p>
-          <button class="btn btn-primary btn-sm" id="resetFiltersBtn" type="button">Show All Dishes</button>
+          <h3>No dishes found${isSearching ? ` for "${esc(rawQuery)}"` : ""}</h3>
+          <p>${
+            isSearching
+              ? state.vegOnly
+                ? "Try turning off Veg Only or searching another keyword."
+                : "Try searching one of these popular campus cravings:"
+              : "Try switching back to all canteens or clearing filters."
+          }</p>
+          ${
+            isSearching
+              ? `
+                <div class="search-suggestions">
+                  ${quickTerms.map((t) => `<button class="chip" type="button" data-quick-search="${esc(t)}">${esc(t)}</button>`).join("")}
+                </div>
+              `
+              : ""
+          }
+          <button class="btn btn-primary btn-sm" id="resetFiltersBtn" type="button" style="margin-top:12px;">Show All Dishes</button>
         </div>
       `;
 
-    container.innerHTML = `
-      <div class="student-toolbar">
-        <button class="spot-pill" id="openSpotModalBtn" type="button">
-          <span class="spot-pin">📍</span>
-          <span class="spot-meta">
-            <span class="spot-label">Deliver to ▾</span>
-            <span class="spot-name">${esc(spot.name)}</span>
-            <span class="spot-note">${esc(state.student.roomNote || spot.defaultNote)} • ~${esc(spot.walkTime)}</span>
-          </span>
-        </button>
-
-        <div class="search-box">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <input type="text" id="menuSearchInput" placeholder="Search dosa, maggi, biryani, filter coffee..." value="${esc(state.searchQuery)}" />
-          ${state.searchQuery ? `<button class="search-clear" id="clearSearchBtn" type="button" aria-label="Clear search">✕</button>` : ""}
-        </div>
-      </div>
-
-      ${activeOrderHtml}
-
-      <section class="hero-banner">
-        <div>
-          <span class="hero-eyebrow">⚡ CAMPUS EXPRESS DELIVERY</span>
-          <h1>Skip the canteen queue. Delivered to your hostel & lab.</h1>
-          <p>Order hot tiffin, biryani, Maggi & cold coffee from all 4 campus canteens. Free delivery above ₹120 or ₹0 Express Pickup!</p>
-          <div class="hero-actions">
-            <button class="coupon-chip" id="applyHeroPromoBtn" type="button">
-              <span>USE: HOSTEL20</span>
-              <span class="tiny">20% OFF</span>
+    if (isSearching) {
+      target.innerHTML = `
+        <div class="search-status-bar">
+          <div>
+            <strong>${filteredMenu.length} dish${filteredMenu.length === 1 ? "" : "es"}</strong>
+            <span class="muted"> matching "${esc(rawQuery)}"${state.vegOnly ? " (Veg Only)" : ""}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <button class="chip veg-chip ${state.vegOnly ? "active" : ""}" id="vegToggleChip" type="button" style="padding:5px 12px;font-size:0.78rem;">
+              <span class="veg-dot" style="border-color:${state.vegOnly ? "#fff" : "var(--green)"}"></span>
+              <span>Veg Only</span>
             </button>
-            <button class="btn btn-primary btn-sm" id="scrollMenuBtn" type="button">Order Now</button>
+            <button class="section-link" id="resetFiltersBtn" type="button">Clear Search</button>
           </div>
         </div>
-        <div class="hero-visual">
-          <div class="hero-stat-card">
-            <span class="hero-stat-emoji">⏱</span>
-            <span class="hero-stat-val">10–15 min</span>
-            <span class="hero-stat-lbl">Avg Drop Time</span>
-          </div>
-          <div class="hero-stat-card">
-            <span class="hero-stat-emoji">🏫</span>
-            <span class="hero-stat-val">8 Spots</span>
-            <span class="hero-stat-lbl">Hostels & Labs</span>
-          </div>
-        </div>
-      </section>
 
-      <div class="section-head">
-        <h2>Campus Canteens</h2>
+        <section class="menu-grid">${menuHtml}</section>
+
         ${
-          state.selectedCanteen !== "all"
-            ? `<button class="section-link" id="showAllCanteensBtn" type="button">Show All (${CANTEENS.length})</button>`
-            : `<span class="small muted">${CANTEENS.length} open now</span>`
+          matchingCanteens.length
+            ? `
+              <div class="section-head">
+                <h2>Matching Canteens (${matchingCanteens.length})</h2>
+              </div>
+              <section class="canteen-grid">${canteensHtml}</section>
+            `
+            : ""
         }
-      </div>
-      <section class="canteen-grid">${canteensHtml}</section>
+      `;
+    } else {
+      target.innerHTML = `
+        ${activeOrderHtml}
 
-      <div class="section-head" id="menuSectionAnchor">
-        <h2>${state.selectedCanteen === "all" ? "Popular Across Campus" : esc(getCanteen(state.selectedCanteen).name)}</h2>
-        <span class="small muted">${filteredMenu.length} dish${filteredMenu.length === 1 ? "" : "es"}</span>
-      </div>
+        <section class="hero-banner">
+          <div>
+            <span class="hero-eyebrow">⚡ CAMPUS EXPRESS DELIVERY</span>
+            <h1>Skip the canteen queue. Delivered to your hostel & lab.</h1>
+            <p>Order hot tiffin, biryani, Maggi & cold coffee from all 4 campus canteens. Free delivery above ₹120 or ₹0 Express Pickup!</p>
+            <div class="hero-actions">
+              <button class="coupon-chip" id="applyHeroPromoBtn" type="button">
+                <span>USE: HOSTEL20</span>
+                <span class="tiny">20% OFF</span>
+              </button>
+              <button class="btn btn-primary btn-sm" id="scrollMenuBtn" type="button">Order Now</button>
+            </div>
+          </div>
+          <div class="hero-visual">
+            <div class="hero-stat-card">
+              <span class="hero-stat-emoji">⏱</span>
+              <span class="hero-stat-val">10–15 min</span>
+              <span class="hero-stat-lbl">Avg Drop Time</span>
+            </div>
+            <div class="hero-stat-card">
+              <span class="hero-stat-emoji">🏫</span>
+              <span class="hero-stat-val">8 Spots</span>
+              <span class="hero-stat-lbl">Hostels & Labs</span>
+            </div>
+          </div>
+        </section>
 
-      <div class="filter-bar">
-        <button class="chip veg-chip ${state.vegOnly ? "active" : ""}" id="vegToggleChip" type="button">
-          <span class="veg-dot" style="border-color:${state.vegOnly ? "#fff" : "var(--green)"}"></span>
-          <span>Veg Only</span>
-        </button>
-        ${categoriesHtml}
-      </div>
+        <div class="section-head">
+          <h2>Campus Canteens</h2>
+          ${
+            state.selectedCanteen !== "all"
+              ? `<button class="section-link" id="showAllCanteensBtn" type="button">Show All (${CANTEENS.length})</button>`
+              : `<span class="small muted">${CANTEENS.length} open now</span>`
+          }
+        </div>
+        <section class="canteen-grid">${canteensHtml}</section>
 
-      <section class="menu-grid">${menuHtml}</section>
-    `;
+        <div class="section-head" id="menuSectionAnchor">
+          <h2>${state.selectedCanteen === "all" ? "Popular Across Campus" : esc(getCanteen(state.selectedCanteen).name)}</h2>
+          <span class="small muted">${filteredMenu.length} dish${filteredMenu.length === 1 ? "" : "es"}</span>
+        </div>
 
-    // Bind Explore events
-    document.getElementById("openSpotModalBtn").addEventListener("click", openSpotModal);
-    const searchInput = document.getElementById("menuSearchInput");
-    searchInput.addEventListener("input", (e) => {
-      state.searchQuery = e.target.value;
-      const pos = e.target.selectionStart;
-      saveState();
-      renderStudentExplore(container);
-      const nextInput = document.getElementById("menuSearchInput");
-      if (nextInput) {
-        nextInput.focus();
-        nextInput.setSelectionRange(pos, pos);
-      }
-    });
+        <div class="filter-bar">
+          <button class="chip veg-chip ${state.vegOnly ? "active" : ""}" id="vegToggleChip" type="button">
+            <span class="veg-dot" style="border-color:${state.vegOnly ? "#fff" : "var(--green)"}"></span>
+            <span>Veg Only</span>
+          </button>
+          ${categoriesHtml}
+        </div>
 
-    const clearBtn = document.getElementById("clearSearchBtn");
-    if (clearBtn) {
-      clearBtn.addEventListener("click", () => {
-        state.searchQuery = "";
-        saveState();
-        renderStudentExplore(container);
-      });
+        <section class="menu-grid">${menuHtml}</section>
+      `;
     }
 
-    const jumpLive = document.getElementById("jumpLiveOrder");
+    // Bind dynamic results events
+    const jumpLive = target.querySelector("#jumpLiveOrder");
     if (jumpLive) {
       jumpLive.addEventListener("click", () => {
         state.studentTab = "orders";
@@ -508,67 +677,100 @@
       });
     }
 
-    document.getElementById("applyHeroPromoBtn").addEventListener("click", () => {
-      state.cart.promoCode = "HOSTEL20";
-      saveState();
-      showToast("Coupon HOSTEL20 saved! Applied on orders ₹80+", "success");
-    });
+    const promoBtn = target.querySelector("#applyHeroPromoBtn");
+    if (promoBtn) {
+      promoBtn.addEventListener("click", () => {
+        state.cart.promoCode = "HOSTEL20";
+        saveState();
+        showToast("Coupon HOSTEL20 saved! Applied on orders ₹80+", "success");
+      });
+    }
 
-    document.getElementById("scrollMenuBtn").addEventListener("click", () => {
-      document.getElementById("menuSectionAnchor").scrollIntoView({ behavior: "smooth" });
-    });
+    const scrollBtn = target.querySelector("#scrollMenuBtn");
+    if (scrollBtn) {
+      scrollBtn.addEventListener("click", () => {
+        const anchor = document.getElementById("menuSectionAnchor");
+        if (anchor) anchor.scrollIntoView({ behavior: "smooth" });
+      });
+    }
 
-    const showAllBtn = document.getElementById("showAllCanteensBtn");
+    const showAllBtn = target.querySelector("#showAllCanteensBtn");
     if (showAllBtn) {
       showAllBtn.addEventListener("click", () => {
         state.selectedCanteen = "all";
         saveState();
-        renderStudentExplore(container);
+        renderExploreResults(target);
       });
     }
 
-    container.querySelectorAll("[data-select-canteen]").forEach((btn) => {
+    target.querySelectorAll("[data-select-canteen]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const cid = btn.dataset.selectCanteen;
-        state.selectedCanteen = state.selectedCanteen === cid ? "all" : cid;
+        state.selectedCanteen = !isSearching && state.selectedCanteen === cid ? "all" : cid;
+        if (isSearching) {
+          state.searchQuery = "";
+          const si = document.getElementById("menuSearchInput");
+          const cb = document.getElementById("clearSearchBtn");
+          if (si) si.value = "";
+          if (cb) cb.hidden = true;
+        }
         saveState();
-        renderStudentExplore(container);
+        renderExploreResults(target);
       });
     });
 
-    document.getElementById("vegToggleChip").addEventListener("click", () => {
-      state.vegOnly = !state.vegOnly;
-      saveState();
-      renderStudentExplore(container);
-    });
+    const vegBtn = target.querySelector("#vegToggleChip");
+    if (vegBtn) {
+      vegBtn.addEventListener("click", () => {
+        state.vegOnly = !state.vegOnly;
+        saveState();
+        renderExploreResults(target);
+      });
+    }
 
-    container.querySelectorAll("[data-cat]").forEach((btn) => {
+    target.querySelectorAll("[data-cat]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.selectedCategory = btn.dataset.cat;
         saveState();
-        renderStudentExplore(container);
+        renderExploreResults(target);
       });
     });
 
-    const resetFiltersBtn = document.getElementById("resetFiltersBtn");
-    if (resetFiltersBtn) {
-      resetFiltersBtn.addEventListener("click", () => {
+    target.querySelectorAll("[data-quick-search]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.searchQuery = btn.dataset.quickSearch;
+        const si = document.getElementById("menuSearchInput");
+        const cb = document.getElementById("clearSearchBtn");
+        if (si) si.value = state.searchQuery;
+        if (cb) cb.hidden = false;
+        saveState();
+        renderExploreResults(target);
+      });
+    });
+
+    target.querySelectorAll("#resetFiltersBtn").forEach((btn) => {
+      btn.addEventListener("click", () => {
         state.selectedCanteen = "all";
         state.selectedCategory = "all";
         state.vegOnly = false;
         state.searchQuery = "";
+        const si = document.getElementById("menuSearchInput");
+        const cb = document.getElementById("clearSearchBtn");
+        if (si) si.value = "";
+        if (cb) cb.hidden = true;
         saveState();
-        renderStudentExplore(container);
+        renderExploreResults(target);
+        if (si) si.focus();
       });
-    }
+    });
 
-    container.querySelectorAll("[data-add]").forEach((btn) => {
+    target.querySelectorAll("[data-add]").forEach((btn) => {
       btn.addEventListener("click", () => addToCart(btn.dataset.add));
     });
-    container.querySelectorAll("[data-inc]").forEach((btn) => {
+    target.querySelectorAll("[data-inc]").forEach((btn) => {
       btn.addEventListener("click", () => updateCartQty(btn.dataset.inc, 1));
     });
-    container.querySelectorAll("[data-dec]").forEach((btn) => {
+    target.querySelectorAll("[data-dec]").forEach((btn) => {
       btn.addEventListener("click", () => updateCartQty(btn.dataset.dec, -1));
     });
   }
